@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>∑ 수학 스피드 챌린지</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+    background: radial-gradient(circle at 30% 20%, #2b3a67, #0f1630);
+    color: #eef;
+  }
+  .card {
+    background: #1b2547; width: min(94vw, 560px);
+    border-radius: 22px; padding: 26px 24px;
+    box-shadow: 0 12px 40px rgba(0,0,0,.45);
+    text-align: center; border: 1px solid #34437a;
+  }
+  h1 { margin: 0 0 6px; font-size: 30px; color: #7fd6ff; }
+  .sub { color: #a9b4d8; font-size: 16px; margin: 0 0 18px; line-height: 1.6; }
+  .info { display: flex; justify-content: space-between; font-size: 16px; color: #a9b4d8; }
+  .topic { display: inline-block; margin-top: 12px; padding: 3px 12px; border-radius: 99px; background: #2e3d72; color: #7fd6ff; font-size: 14px; }
+  .timer { height: 8px; background: #2e3d72; border-radius: 99px; margin-top: 12px; overflow: hidden; }
+  .timer div { height: 100%; background: linear-gradient(90deg, #ff6b6b, #ffd166, #6fe3a5); width: 100%; }
+  .question { font-size: 28px; font-weight: bold; margin: 22px 0 6px; line-height: 1.6; min-height: 90px; display: flex; align-items: center; justify-content: center; }
+  .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+  button {
+    font-family: inherit; font-size: 24px; font-weight: bold; padding: 16px 0;
+    border: 2px solid #3d4f8f; border-radius: 14px; cursor: pointer;
+    background: #26335f; color: #eef; transition: transform .1s, background .2s;
+  }
+  button:hover:not(:disabled) { background: #31427a; }
+  button:active { transform: scale(.96); }
+  button.ok { background: #1f8a5b; border-color: #6fe3a5; }
+  button.no { background: #8a2f3a; border-color: #ff6b6b; }
+  .msg { font-size: 20px; min-height: 30px; margin-top: 14px; }
+  .levels { display: grid; gap: 10px; }
+  .levels button { font-size: 18px; text-align: left; padding: 14px 18px; }
+  .levels small { display: block; font-weight: normal; color: #a9b4d8; font-size: 14px; margin-top: 4px; }
+  .big { background: #3a7bd5; border-color: #7fd6ff; font-size: 20px; padding: 14px 36px; margin-top: 16px; }
+  .combo { color: #ffd166; font-weight: bold; }
+  .frac { display: inline-flex; flex-direction: column; vertical-align: middle; font-size: .8em; margin: 0 4px; }
+  .frac span:first-child { border-bottom: 2px solid currentColor; padding: 0 4px; }
+  table.res { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 15px; }
+  table.res td { padding: 6px; border-bottom: 1px solid #34437a; text-align: left; }
+</style>
+</head>
+<body>
+<div class="card" id="app"></div>
+
+<script>
+const TOTAL = 10, TIME = 20;   // 문제 수, 문제당 제한 시간(초)
+let level, num, score, combo, maxCombo, correct, answer, locked, timer, left, log;
+const app = document.getElementById('app');
+
+/* ---------- 효과음 ---------- */
+const ac = new (window.AudioContext || window.webkitAudioContext)();
+function beep(freqs, type = 'sine') {
+  freqs.forEach((f, i) => {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.value = f; o.connect(g); g.connect(ac.destination);
+    const t = ac.currentTime + i * 0.1;
+    g.gain.setValueAtTime(0.15, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    o.start(t); o.stop(t + 0.18);
+  });
+}
+
+/* ---------- 도우미 ---------- */
+const rand = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
+const pickOne = arr => arr[rand(0, arr.length - 1)];
+const shuffle = arr => arr.sort(() => Math.random() - 0.5);
+const frac = (a, b) => `<span class="frac"><span>${a}</span><span>${b}</span></span>`;
+const sup = n => `<sup>${n}</sup>`;
+
+// 다항식 표기: coefs = [최고차 계수, ..., 상수항]
+function poly(coefs, v = 'x') {
+  const deg = coefs.length - 1;
+  let s = '';
+  coefs.forEach((c, i) => {
+    if (c === 0) return;
+    const p = deg - i;
+    const abs = Math.abs(c);
+    const coefStr = (abs === 1 && p > 0) ? '' : abs;
+    const varStr = p === 0 ? '' : p === 1 ? v : v + sup(p);
+    const sign = c < 0 ? ' − ' : (s ? ' + ' : '');
+    s += (s === '' && c < 0 ? '−' : sign) + coefStr + varStr;
+  });
+  return s || '0';
+}
+
+// 숫자 정답 → 오답 3개 섞어 보기 4개
+function numChoices(ans, spread = 6) {
+  const set = new Set([ans]);
+  const cands = [ans + 1, ans - 1, -ans, ans * 2, ans + spread, ans - spread];
+  shuffle(cands);
+  for (const c of cands) { if (set.size < 4 && c !== ans) set.add(c); }
+  while (set.size < 4) set.add(ans + rand(-spread * 2, spread * 2));
+  return shuffle([...set].map(String));
+}
+
+/* ---------- 문제 생성기 ---------- */
+const GEN = {
+  지수법칙() {
+    const b = pickOne([2, 3, 5]), m = rand(2, 9), n = rand(2, 9), k = rand(1, 6);
+    const ans = m + n - k;
+    return { q: `${b}${sup(m)} × ${b}${sup(n)} ÷ ${b}${sup(k)} = ${b}${sup('□')}<br><small>□ = ?</small>`, a: ans, c: numChoices(ans, 2) };
+  },
+  이차방정식() {
+    let p, q;
+    do { p = rand(-7, 7); q = rand(-7, 7); } while (p === 0 || q === 0 || p === q);
+    const eq = poly([1, -(p + q), p * q]) + ' = 0';
+    const type = rand(0, 2);
+    if (type === 0) return { q: `${eq}<br><small>두 근의 합은?</small>`, a: p + q, c: numChoices(p + q, 3) };
+    if (type === 1) return { q: `${eq}<br><small>두 근의 곱은?</small>`, a: p * q, c: numChoices(p * q, 4) };
+    const big = Math.max(p, q);
+    return { q: `${eq}<br><small>큰 근은?</small>`, a: big, c: numChoices(big, 3) };
+  },
+  등차수열() {
+    const a1 = rand(-10, 15), d = pickOne([-4, -3, 2, 3, 4, 5, 6, 7]), n = rand(8, 20);
+    const ans = a1 + (n - 1) * d;
+    return { q: `첫째항 ${a1}, 공차 ${d}인 등차수열의<br>제${n}항은?`, a: ans, c: numChoices(ans, d) };
+  },
+  등비수열() {
+    const a1 = rand(1, 4), r = pickOne([2, 3, -2]), n = rand(4, 7);
+    const ans = a1 * r ** (n - 1);
+    return { q: `첫째항 ${a1}, 공비 ${r}인 등비수열의<br>제${n}항은?`, a: ans, c: numChoices(ans, Math.abs(a1 * r ** (n - 2))) };
+  },
+  경우의수() {
+    const n = rand(5, 10), r = rand(2, 3);
+    if (Math.random() < 0.5) {
+      let ans = 1; for (let i = 0; i < r; i++) ans = ans * (n - i) / (i + 1);
+      return { q: `<sub>${n}</sub>C<sub>${r}</sub> = ?`, a: ans, c: numChoices(ans, n) };
+    }
+    let ans = 1; for (let i = 0; i < r; i++) ans *= (n - i);
+    return { q: `<sub>${n}</sub>P<sub>${r}</sub> = ?`, a: ans, c: numChoices(ans, n) };
+  },
+  로그() {
+    const b = pickOne([2, 3, 5]);
+    if (Math.random() < 0.5) {
+      const n = rand(2, 6);
+      return { q: `log<sub>${b}</sub> ${b ** n} = ?`, a: n, c: numChoices(n, 2) };
+    }
+    const m = rand(1, 4), n = rand(1, 4), k = rand(0, Math.min(m + n - 1, 3));
+    const ans = m + n - k;
+    return { q: `log<sub>${b}</sub> ${b ** m} + log<sub>${b}</sub> ${b ** n} − log<sub>${b}</sub> ${b ** k} = ?`, a: ans, c: numChoices(ans, 2) };
+  },
+  삼각함수() {
+    const table = {
+      0: ['0', '1'], 30: ['1/2', '√3/2'], 45: ['√2/2', '√2/2'], 60: ['√3/2', '1/2'], 90: ['1', '0'],
+      120: ['√3/2', '−1/2'], 135: ['√2/2', '−√2/2'], 150: ['1/2', '−√3/2'], 180: ['0', '−1'],
+      210: ['−1/2', '−√3/2'], 240: ['−√3/2', '−1/2'], 270: ['−1', '0'], 300: ['−√3/2', '1/2'], 330: ['−1/2', '√3/2'],
+    };
+    const deg = Number(pickOne(Object.keys(table)));
+    const isSin = Math.random() < 0.5;
+    const ans = table[deg][isSin ? 0 : 1];
+    const pool = ['0', '1', '−1', '1/2', '−1/2', '√2/2', '−√2/2', '√3/2', '−√3/2'].filter(v => v !== ans);
+    return { q: `${isSin ? 'sin' : 'cos'} ${deg}° = ?`, a: ans, c: shuffle([ans, ...shuffle(pool).slice(0, 3)]) };
+  },
+  미분계수() {
+    const a = rand(1, 3) * pickOne([1, -1]), b = rand(-4, 4), c = rand(-6, 6), d = rand(-5, 5), k = rand(-3, 3);
+    const ans = 3 * a * k * k + 2 * b * k + c;
+    return { q: `f(x) = ${poly([a, b, c, d])}<br><small>f′(${k}) = ?</small>`, a: ans, c: numChoices(ans, 2 * Math.abs(b) || 3) };
+  },
+  정적분() {
+    const a = rand(1, 3), b = rand(-3, 3), k = rand(1, 3);
+    // ∫₀ᵏ (3a x² + 2b x) dx = a k³ + b k²
+    const ans = a * k ** 3 + b * k * k;
+    return { q: `∫<sub>0</sub><sup>${k}</sup> (${poly([3 * a, 2 * b, 0])}) dx = ?`, a: ans, c: numChoices(ans, k * k) };
+  },
+  극한() {
+    const a = rand(-6, 6) || 2;
+    if (Math.random() < 0.5) {
+      const ans = 2 * a;
+      return { q: `lim<sub>x→${a}</sub> ${frac(poly([1, 0, -a * a]), poly([1, -a]))} = ?`, a: ans, c: numChoices(ans, Math.abs(a) || 2) };
+    }
+    const ans = 3 * a * a;
+    return { q: `lim<sub>x→${a}</sub> ${frac(poly([1, 0, 0, -(a ** 3)]), poly([1, -a]))} = ?`, a: ans, c: numChoices(ans, Math.abs(a) || 3) };
+  },
+};
+
+const LEVELS = {
+  1: { name: '📘 고1 · 공통수학', topics: ['지수법칙', '이차방정식', '경우의수', '이차방정식'] },
+  2: { name: '📗 고2 · 수학Ⅰ', topics: ['로그', '삼각함수', '등차수열', '등비수열'] },
+  3: { name: '📕 고3 · 수학Ⅱ', topics: ['극한', '미분계수', '정적분', '삼각함수', '로그'] },
+};
+
+/* ---------- 화면 ---------- */
+function showStart() {
+  app.innerHTML = `
+    <h1>∑ 수학 스피드 챌린지</h1>
+    <p class="sub">문제 ${TOTAL}개 · 문제당 ${TIME}초<br>빨리 풀수록, 연속으로 맞힐수록 점수가 올라가요!</p>
+    <div class="levels">
+      <button onclick="start(1)">📘 고1 · 공통수학<small>지수법칙 · 이차방정식 근과 계수 · 순열과 조합</small></button>
+      <button onclick="start(2)">📗 고2 · 수학Ⅰ<small>로그 · 삼각함수 값 · 등차 · 등비수열</small></button>
+      <button onclick="start(3)">📕 고3 · 수학Ⅱ<small>함수의 극한 · 미분계수 · 정적분</small></button>
+    </div>`;
+}
+
+function start(lv) {
+  ac.resume();
+  level = lv; num = 0; score = 0; combo = 0; maxCombo = 0; correct = 0; log = [];
+  next();
+}
+
+function next() {
+  clearInterval(timer);
+  if (num >= TOTAL) return showEnd();
+  num++; locked = false; left = TIME;
+  const topic = pickOne(LEVELS[level].topics);
+  const p = GEN[topic]();
+  answer = String(p.a);
+  log.push({ topic, q: p.q.replace('<br>', ' '), a: answer, ok: false });
+
+  app.innerHTML = `
+    <div class="info"><span>문제 ${num} / ${TOTAL}</span>
+      <span>${combo >= 2 ? `<span class="combo">🔥 ${combo}콤보</span> · ` : ''}점수 <b>${score}</b></span></div>
+    <span class="topic">${topic}</span>
+    <div class="timer"><div id="bar"></div></div>
+    <div class="question">${p.q}</div>
+    <div class="choices">
+      ${p.c.map(c => `<button onclick="pick(this)" data-v="${c}">${c}</button>`).join('')}
+    </div>
+    <div class="msg" id="msg"></div>`;
+
+  const bar = document.getElementById('bar');
+  timer = setInterval(() => {
+    left -= 0.1;
+    bar.style.width = Math.max(0, left / TIME * 100) + '%';
+    if (left <= 0) finish(null);
+  }, 100);
+}
+
+function pick(btn) { if (!locked) finish(btn); }
+
+function finish(btn) {
+  locked = true; clearInterval(timer);
+  const msg = document.getElementById('msg');
+  const buttons = [...document.querySelectorAll('.choices button')];
+  buttons.forEach(b => { b.disabled = true; if (b.dataset.v === answer) b.classList.add('ok'); });
+
+  if (btn && btn.dataset.v === answer) {
+    combo++; correct++; maxCombo = Math.max(maxCombo, combo);
+    const gain = 100 + Math.round(left * 5) + (combo - 1) * 20;
+    score += gain;
+    log[log.length - 1].ok = true;
+    msg.innerHTML = `정답! <b>+${gain}</b> ${combo >= 2 ? `<span class="combo">🔥 ${combo}콤보</span>` : ''}`;
+    beep([660, 880, 1100], 'triangle');
+  } else {
+    combo = 0;
+    if (btn) btn.classList.add('no');
+    msg.innerHTML = btn ? `아쉬워요! 정답은 <b>${answer}</b>` : `⏰ 시간 초과! 정답은 <b>${answer}</b>`;
+    beep([220, 160], 'sawtooth');
+  }
+  setTimeout(next, 1600);
+}
+
+function showEnd() {
+  let best = 0;
+  try { best = Number(localStorage.getItem('mathBest' + level) || 0); } catch (e) {}
+  const isBest = score > best;
+  if (isBest) { try { localStorage.setItem('mathBest' + level, score); } catch (e) {} }
+  const grade = correct === 10 ? 'S' : correct >= 8 ? 'A' : correct >= 6 ? 'B' : correct >= 4 ? 'C' : 'D';
+  beep([523, 659, 784, 1047], 'triangle');
+  app.innerHTML = `
+    <h1>결과 · ${LEVELS[level].name}</h1>
+    <div style="font-size:64px;font-weight:bold;color:#ffd166">${grade}</div>
+    <div style="font-size:22px">점수 <b>${score}</b> ${isBest ? '🏆 최고 기록!' : `<small style="color:#a9b4d8">(최고 ${best})</small>`}</div>
+    <div class="sub" style="margin-top:6px">정답 ${correct} / ${TOTAL} · 최대 콤보 ${maxCombo}</div>
+    <table class="res">
+      ${log.map((r, i) => `<tr><td>${r.ok ? '✅' : '❌'}</td><td>${i + 1}. ${r.q}</td><td>${r.a}</td></tr>`).join('')}
+    </table>
+    <button class="big" onclick="start(level)">다시 도전 🔄</button>
+    <button class="big" onclick="showStart()" style="background:#26335f">난이도 선택</button>`;
+}
+
+showStart();
+</script>
+</body>
+</html>
